@@ -34,6 +34,13 @@ jobs:
         contains(github.event.issue.body, 'youtu.be')))
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    # Explicit job scopes: the release upload needs contents: write and the
+    # run needs to comment the download link back on the issue. The token on
+    # an issues event cannot write the Actions cache (see cache-to below).
+    permissions:
+      contents: write
+      issues: write
+      actions: write
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
@@ -78,8 +85,11 @@ jobs:
           load: true
           tags: openshorts-job:latest
           build-args: GPU=0
+          # Issues events get a read-only GITHUB_TOKEN: writing the Actions
+          # cache fails with "cache write denied". Reading stays best-effort;
+          # only a trusted manual run populates the cache for later jobs.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name != 'issues' && 'type=gha,mode=max' || '' }}
 
       - name: Render clips
         env:
