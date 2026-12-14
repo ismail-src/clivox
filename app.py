@@ -43,6 +43,7 @@ import yt_account
 import api_role as _api_role
 from jsonfile import write_json_atomic
 import fdlimit
+import process_utils
 
 load_dotenv()
 
@@ -5320,12 +5321,6 @@ def _job_nice():
         return 10
 
 
-def _lower_priority():
-    n = _job_nice()
-    if n:
-        os.nice(n)
-
-
 def _job_encode_env(env):
     """Job env plus the NVENC encode cap that bin/ffmpeg enforces.
 
@@ -5463,23 +5458,27 @@ async def _run_main(job_id, cmd, env, tick=None):
     called every couple of seconds. Cancelled (the server is stopping): the
     child is killed so it cannot keep writing into the job dir while the next
     instance resumes the same job."""
-    # Started off the event loop and without preexec_fn: a preexec_fn makes
-    # Python fork() this whole process (GPU mappings and all) instead of a
-    # cheap vfork, and that fork stalled every request for a few hundred ms
-    # per job start. The niceness comes from nice(1), which execs the job in
-    # place (same pid, so kill() still reaches main.py).
+    # Started off the event loop and without a preexec_fn on Windows (where
+    # Popen refuses one and os.nice does not exist). On POSIX a preexec_fn also
+    # forces Python to fork() this whole process (GPU mappings and all) instead
+    # of a cheap vfork, so the niceness comes from nice(1) whenever available.
+    # The job gets its own process group on both platforms, so cancelling it
+    # stops ffmpeg/ASR children too, not only the Python parent.
     nice = _job_nice()
+    use_nice_binary = bool(nice and shutil.which("nice"))
     launch = (["nice", "-n", str(nice), *cmd]
-              if nice and shutil.which("nice") else list(cmd))
-    process = await asyncio.to_thread(
-        subprocess.Popen,
-        launch,
+              if use_nice_binary else list(cmd))
+    preexec = (None if use_nice_binary else process_utils.nice_preexec(nice))
+    popen_kwargs = dict(
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, # Merge stderr to stdout
+        stderr=subprocess.STDOUT,  # Merge stderr to stdout
         env=env,
         cwd=os.getcwd(),
-        preexec_fn=(_lower_priority if nice and launch[0] != "nice" else None),
+        **process_utils.process_group_kwargs(),
     )
+    if preexec is not None:
+        popen_kwargs["preexec_fn"] = preexec
+    process = await asyncio.to_thread(subprocess.Popen, launch, **popen_kwargs)
     # We need to capture logs in a thread because Popen isn't async
     t_log = threading.Thread(target=enqueue_output, args=(process.stdout, job_id))
     t_log.daemon = True
@@ -5490,10 +5489,9 @@ async def _run_main(job_id, cmd, env, tick=None):
         try:
             await asyncio.sleep(2)
         except asyncio.CancelledError:
-            try:
-                process.kill()
-            except Exception:
-                pass
+            # taskkill /T on Windows, killpg on POSIX: a bare kill() would
+            # leave ffmpeg writing into a job dir the next instance reuses.
+            process_utils.terminate_process_tree(process)
             raise
         if time.time() - last_heartbeat >= HEARTBEAT_EVERY:
             _touch_manifest(job_id)

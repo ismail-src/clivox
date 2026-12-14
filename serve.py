@@ -21,6 +21,8 @@ import subprocess
 import sys
 import time
 
+import process_utils
+
 PORT = os.environ.get("PORT", "8000")
 UVICORN_COMMON = ["--proxy-headers", "--forwarded-allow-ips", "*",
                   "--timeout-graceful-shutdown", "15"]
@@ -58,14 +60,18 @@ def main():
     except FileNotFoundError:
         pass
 
+    # Each side gets its own process group so stopping the fronts also stops
+    # their uvicorn workers, on Windows as well as POSIX.
     engine = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app:app", "--uds", socket_path, *UVICORN_COMMON],
-        env={**os.environ, "API_ROLE": "engine"})
+        env={**os.environ, "API_ROLE": "engine"},
+        **process_utils.process_group_kwargs())
     fronts = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "front:app", "--host", "0.0.0.0", "--port", PORT,
          "--workers", str(workers), "--timeout-worker-healthcheck", FRONT_HEALTHCHECK_SECONDS,
          *UVICORN_COMMON],
-        env={**os.environ, "API_ROLE": "front"})
+        env={**os.environ, "API_ROLE": "front"},
+        **process_utils.process_group_kwargs())
     print(f"🚦 API split: engine pid {engine.pid} on {socket_path}, "
           f"{workers} front processes (pid {fronts.pid}) on :{PORT}", flush=True)
 
@@ -115,7 +121,7 @@ def _stop_fronts(fronts):
     try:
         fronts.wait(timeout=FRONT_STOP_SECONDS)
     except subprocess.TimeoutExpired:
-        fronts.kill()
+        process_utils.terminate_process_tree(fronts)
         fronts.wait()
 
 

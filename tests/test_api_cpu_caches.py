@@ -206,3 +206,31 @@ def test_a_job_starts_through_nice_without_a_preexec_fn(monkeypatch):
     monkeypatch.setattr(app_module.shutil, "which", lambda name: "/usr/bin/nice")
     asyncio.run(app_module._run_main("j", ["python", "main.py"], {}))
     assert seen["cmd"][:3] == ["nice", "-n", "10"] and seen["preexec"] is None
+
+
+def test_a_job_starts_on_windows_without_a_preexec_fn(monkeypatch):
+    seen = {}
+
+    class _P:
+        stdout = None
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    def _popen(cmd, **kw):
+        seen["cmd"], seen["kw"] = cmd, kw
+        return _P()
+
+    monkeypatch.setattr(app_module.subprocess, "Popen", _popen)
+    import types
+    fake_thread = type("T", (), {"daemon": True, "start": lambda s: None, "join": lambda s, t=None: None})
+    monkeypatch.setattr(app_module, "threading", types.SimpleNamespace(
+        Thread=lambda **kw: fake_thread(), Lock=app_module.threading.Lock))
+    monkeypatch.setattr(app_module.process_utils, "is_windows", lambda: True)
+    monkeypatch.setenv("JOB_NICE", "10")
+    monkeypatch.setattr(app_module.shutil, "which", lambda name: None)
+    asyncio.run(app_module._run_main("j", ["python", "main.py"], {}))
+    assert seen["cmd"] == ["python", "main.py"]
+    assert "preexec_fn" not in seen["kw"]
+    assert seen["kw"]["creationflags"] == app_module.process_utils.process_group_kwargs()["creationflags"]

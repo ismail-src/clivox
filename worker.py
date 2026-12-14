@@ -26,6 +26,7 @@ from collections import deque
 import requests
 
 import light_source
+import process_utils
 import remote_worker
 import yt_account
 
@@ -484,10 +485,20 @@ def run_job(job_id, claim):
             log(f"{job_id}: rendering ({os.path.getsize(source) >> 20} MB source"
                 f"{', transcript prepared' if prepared else ''}"
                 f"{', scenes prepared' if scenes else ''})")
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                env=job_env(info.get("env"), link=link is not None),
-                                cwd=os.getcwd(),
-                                preexec_fn=(lambda: os.nice(NICE)) if NICE else None)
+        # No preexec_fn on Windows (Popen refuses it, os.nice is absent). The
+        # job gets its own process group on both platforms so a stopped worker
+        # takes its ffmpeg/ASR children with it.
+        preexec = process_utils.nice_preexec(NICE)
+        popen_kwargs = dict(
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=job_env(info.get("env"), link=link is not None),
+            cwd=os.getcwd(),
+            **process_utils.process_group_kwargs(),
+        )
+        if preexec is not None:
+            popen_kwargs["preexec_fn"] = preexec
+        proc = subprocess.Popen(cmd, **popen_kwargs)
         uploader = Uploader(job_id, claim, out_dir, skip=[source] if source else [])
         pending, lock = [], threading.Lock()
         fetched = threading.Event()      # main.py has the source on disk
@@ -589,7 +600,7 @@ def run_job(job_id, claim):
             pass
     finally:
         if proc is not None and proc.poll() is None:
-            proc.kill()
+            process_utils.terminate_process_tree(proc)
         link_settled(job_id)
         shutil.rmtree(out_dir, ignore_errors=True)
         if source and os.path.exists(source):
