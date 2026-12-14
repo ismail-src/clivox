@@ -39,7 +39,7 @@ it always did.
 """
 import contextlib
 import contextvars
-import fcntl
+import file_lock
 import hashlib
 import json
 import os
@@ -265,7 +265,7 @@ def claim(url, light=False):
             told = False
             while True:
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    file_lock.lock(fd, file_lock.LOCK_EX | file_lock.LOCK_NB)
                     break
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
@@ -289,7 +289,7 @@ def claim(url, light=False):
     finally:
         if fd is not None:
             with contextlib.suppress(OSError):
-                fcntl.flock(fd, fcntl.LOCK_UN)
+                file_lock.lock(fd, file_lock.LOCK_UN)
             with contextlib.suppress(OSError):
                 os.close(fd)
 

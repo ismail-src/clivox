@@ -30,9 +30,15 @@ export default defineConfig({
     },
   },
   server: {
+    // Self-hosted deployments can add their public hostname through
+    // VITE_ALLOWED_HOSTS=shorts.example.com without editing this file.
     allowedHosts: [
       'openshorts.app',
-      'www.openshorts.app'
+      'www.openshorts.app',
+      ...(process.env.VITE_ALLOWED_HOSTS || '')
+        .split(',')
+        .map((host) => host.trim())
+        .filter(Boolean),
     ],
     proxy: {
       '/api': { target: backend, changeOrigin: true },

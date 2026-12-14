@@ -226,12 +226,12 @@ def refresh(now=None, fetch=None) -> bool:
 
 def _try_lock(path):
     try:
-        import fcntl
+        import file_lock
         fh = open(path, "a")
     except (ImportError, OSError):
         return False
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        file_lock.lock(fh, file_lock.LOCK_EX | file_lock.LOCK_NB)
     except OSError:
         fh.close()
         return None

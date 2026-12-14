@@ -128,7 +128,6 @@ class host_asr_slot:
         if self.slots <= 0:
             return self
         try:
-            import fcntl
             os.makedirs(self.lock_dir, exist_ok=True)
         except Exception:
             return self
@@ -142,11 +141,12 @@ class host_asr_slot:
                 except OSError:
                     return self
                 try:
-                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    import file_lock
+                    file_lock.lock(fh, file_lock.LOCK_EX | file_lock.LOCK_NB)
                     self._fh = fh
                     ASR_WAIT["s"] += time.monotonic() - started
                     return self
-                except OSError:
+                except (BlockingIOError, OSError):
                     fh.close()
             if self.timeout is not None and time.monotonic() - started >= self.timeout:
                 ASR_WAIT["s"] += time.monotonic() - started
@@ -160,8 +160,8 @@ class host_asr_slot:
         """Give the slot back (idempotent; ``__exit__`` calls it too)."""
         if self._fh is not None:
             try:
-                import fcntl
-                fcntl.flock(self._fh, fcntl.LOCK_UN)
+                import file_lock
+                file_lock.lock(self._fh, file_lock.LOCK_UN)
             except Exception:
                 pass
             self._fh.close()

@@ -253,9 +253,9 @@ def hold(subject: str):
         _held_mem.append(entry)
         return
     try:
-        import fcntl
+        import file_lock
         with open(path, "a") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+            file_lock.lock(fh, file_lock.LOCK_EX)
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError as e:
         print(f"⚠️  Held alert not written ({e}); kept in memory")
@@ -271,9 +271,9 @@ def take_held(until: float):
     if not path or not os.path.exists(path):
         return taken
     try:
-        import fcntl
+        import file_lock
         with open(path, "r+") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+            file_lock.lock(fh, file_lock.LOCK_EX)
             keep = []
             for line in fh:
                 try:

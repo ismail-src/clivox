@@ -364,7 +364,6 @@ def nvenc_slot():
     if slots <= 0 or not lock_dir or not os.path.isdir(lock_dir) or not os.access(lock_dir, os.W_OK):
         yield
         return
-    import fcntl
     try:
         max_wait = int(os.environ.get("NVENC_SLOT_WAIT", "600"))
     except ValueError:
@@ -377,10 +376,11 @@ def nvenc_slot():
             except OSError:
                 continue
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                import file_lock
+                file_lock.lock(f, file_lock.LOCK_EX | file_lock.LOCK_NB)
                 held = f
                 break
-            except OSError:
+            except (BlockingIOError, OSError):
                 f.close()
         if held is None:
             time.sleep(0.05)

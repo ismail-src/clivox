@@ -521,17 +521,17 @@ def save_state(state: dict):
 def _try_lock():
     """An exclusive non-blocking flock on the shared dir: the open file, None
     when the other instance holds it, False when locking is unavailable (no
-    dir, no fcntl), in which case the tick goes ahead unlocked."""
+    dir, no OS lock), in which case the tick goes ahead unlocked."""
     p = _path(LOCK_FILE)
     if not p:
         return False
     try:
-        import fcntl
+        import file_lock
         fh = open(p, "a")
     except (ImportError, OSError):
         return False
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        file_lock.lock(fh, file_lock.LOCK_EX | file_lock.LOCK_NB)
     except OSError:
         fh.close()
         return None

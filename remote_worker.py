@@ -22,7 +22,7 @@ This module holds the parts with no FastAPI or queue in them: what crosses
 the wire, which file names a worker may write, and the file protocol.
 """
 import contextlib
-import fcntl
+import file_lock
 import hmac
 import json
 import os
@@ -230,7 +230,7 @@ def upload_lock(job_dir):
     fd = os.open(os.path.join(job_dir, LOCK_FILE), os.O_CREAT | os.O_RDWR, 0o600)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file_lock.lock(fd, file_lock.LOCK_EX | file_lock.LOCK_NB)
         except OSError:
             raise UploadError(429, "another upload of this job is in progress")
         yield

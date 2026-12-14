@@ -1,0 +1,149 @@
+name: Clip from issue (free mobile workflow)
+
+# Mobile-friendly, zero-cost way to run one job without a PC or server.
+# From GitHub on a phone: New issue -> "Clip a video" -> paste a YouTube URL.
+# Only the repository owner can trigger it. Clips are attached to a release
+# and a link is commented back on the issue.
+
+on:
+  issues:
+    types: [opened, reopened]
+  workflow_dispatch:
+    inputs:
+      youtube_url:
+        description: YouTube watch or Shorts URL
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: clip-${{ github.event.issue.number || github.actor }}
+  cancel-in-progress: false
+
+jobs:
+  clip:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.author_association == 'OWNER' &&
+       (contains(github.event.issue.labels.*.name, 'clip') ||
+        contains(github.event.issue.body, 'youtube.com') ||
+        contains(github.event.issue.body, 'youtu.be')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Gemini secret
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add a repository secret named GEMINI_API_KEY in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Extract YouTube URL
+        id: url
+        env:
+          INPUT_URL: ${{ inputs.youtube_url }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python .github/scripts/extract_youtube_url.py
+
+      - name: Set job paths
+        id: job
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          suffix="${ISSUE_NUMBER:-$RUN_NUMBER}"
+          job_id="issue-$suffix"
+          out="$RUNNER_TEMP/openshorts-output/$job_id"
+          mkdir -p "$out"
+          chmod 777 "$out"
+          echo "job_id=$job_id" >> "$GITHUB_OUTPUT"
+          echo "output_dir=$out" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build pipeline image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: openshorts-job:latest
+          build-args: GPU=0
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Render clips
+        env:
+          YT_URL: ${{ steps.url.outputs.url }}
+          JOB_ID: ${{ steps.job.outputs.job_id }}
+          OUTPUT_DIR: ${{ steps.job.outputs.output_dir }}
+        run: |
+          docker run --rm \
+            -e GEMINI_API_KEY \
+            -e YOUTUBE_COOKIES \
+            -e PYTHONIOENCODING=utf-8 \
+            -e HOME=/tmp \
+            -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$OUTPUT_DIR:/app/output/$JOB_ID" \
+            openshorts-job:latest \
+            python -u main.py -u "$YT_URL" -o "/app/output/$JOB_ID"
+
+      - name: Check clips were produced
+        env:
+          OUTPUT_DIR: ${{ steps.job.outputs.output_dir }}
+        run: |
+          if ! compgen -G "$OUTPUT_DIR/*.mp4" > /dev/null; then
+            echo "::error::Pipeline finished without any .mp4 clips. Check the job log above."
+            exit 1
+          fi
+
+      - name: Upload clips to a release
+        id: release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: clip-${{ steps.job.outputs.job_id }}
+          name: Clips for ${{ steps.job.outputs.job_id }}
+          files: |
+            ${{ steps.job.outputs.output_dir }}/*.mp4
+            ${{ steps.job.outputs.output_dir }}/*.json
+            ${{ steps.job.outputs.output_dir }}/*.srt
+            ${{ steps.job.outputs.output_dir }}/*.ass
+            ${{ steps.job.outputs.output_dir }}/*.png
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write run summary
+        env:
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/clip-${{ steps.job.outputs.job_id }}
+        run: |
+          echo "Clips ready: $RELEASE_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the issue
+        if: github.event_name == 'issues'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/clip-${{ steps.job.outputs.job_id }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "Clips are ready: $RELEASE_URL"
+
+      - name: Comment on failure
+        if: failure() && github.event_name == 'issues'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "Clip job failed. Check the run: $RUN_URL"

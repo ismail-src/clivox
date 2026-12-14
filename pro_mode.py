@@ -921,7 +921,6 @@ class slot:
         if self.slots <= 0:
             return self
         try:
-            import fcntl
             os.makedirs(self.lock_dir, exist_ok=True)
         except Exception:
             return self
@@ -933,10 +932,11 @@ class slot:
                 except OSError:
                     return self
                 try:
-                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    import file_lock
+                    file_lock.lock(fh, file_lock.LOCK_EX | file_lock.LOCK_NB)
                     self._fh = fh
                     return self
-                except OSError:
+                except (BlockingIOError, OSError):
                     fh.close()
             if time.monotonic() >= deadline:
                 raise Busy("every pro render slot is taken")
@@ -945,8 +945,8 @@ class slot:
     def __exit__(self, *exc):
         if self._fh is not None:
             try:
-                import fcntl
-                fcntl.flock(self._fh, fcntl.LOCK_UN)
+                import file_lock
+                file_lock.lock(self._fh, file_lock.LOCK_UN)
             except Exception:
                 pass
             self._fh.close()

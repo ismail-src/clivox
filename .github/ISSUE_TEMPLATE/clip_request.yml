@@ -1,0 +1,25 @@
+name: Clip a video
+description: Ask the free GitHub Actions worker to turn a YouTube video into vertical clips.
+title: "[clip] "
+labels: ["clip"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Only the repository owner can run a job this way. Paste a YouTube link;
+        the workflow will comment here with a download link when the clips are ready.
+  - type: input
+    id: youtube_url
+    attributes:
+      label: YouTube URL
+      description: A normal YouTube watch link or Shorts link.
+      placeholder: https://www.youtube.com/watch?v=...
+    validations:
+      required: true
+  - type: input
+    id: note
+    attributes:
+      label: Note (optional)
+      description: Anything you want the job to remember. Keep it short.
+    validations:
+      required: false

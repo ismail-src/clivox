@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _dt
-import fcntl
+import file_lock
 import json
 import os
 import time
@@ -204,7 +204,7 @@ def _locked(name: str):
     path = os.path.join(d, name)
     fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        file_lock.lock(fd, file_lock.LOCK_EX)
         data = _read_json(path)
         before = json.dumps(data, sort_keys=True)
         yield data
@@ -212,7 +212,7 @@ def _locked(name: str):
             _write_json(path, data)
     finally:
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            file_lock.lock(fd, file_lock.LOCK_UN)
         finally:
             os.close(fd)
 
